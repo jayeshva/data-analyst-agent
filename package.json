@@ -1,0 +1,17 @@
+{
+  "name": "ai-data-analyst",
+  "private": true,
+  "version": "0.2.0",
+  "description": "Root shortcuts: the frontend lives in web/, the backend in src/ (see Makefile).",
+  "scripts": {
+    "dev": "make dev",
+    "api": "make api",
+    "web": "npm --prefix web run dev",
+    "build": "npm --prefix web run build",
+    "typecheck": "npm --prefix web run typecheck",
+    "preview": "npm --prefix web run preview",
+    "serve": "make serve",
+    "postinstall": "npm --prefix web install",
+    "docker": "docker compose up --build"
+  }
+}

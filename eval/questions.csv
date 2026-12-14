@@ -1,0 +1,91 @@
+id,dataset,difficulty,type,question,expected,tolerance,ground_truth_sql
+P01,parts_sales,easy,number,How many orders are in the dataset?,47962,0,SELECT COUNT(*) FROM parts_sales
+P02,parts_sales,easy,number,How many different parts do we sell?,320,0,SELECT COUNT(DISTINCT part_id) FROM parts_sales
+P03,parts_sales,easy,number,What was total revenue in 2024?,45441765.55,0.01,SELECT SUM(revenue) FROM parts_sales WHERE year(order_date)=2024
+P04,parts_sales,easy,category,Which region has the highest total revenue?,Midwest,,SELECT region FROM parts_sales GROUP BY 1 ORDER BY SUM(revenue) DESC LIMIT 1
+P05,parts_sales,easy,number,What was total revenue in Q3 2025?,11901143.25,0.01,SELECT SUM(revenue) FROM parts_sales WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30'
+P06,parts_sales,easy,number,What was total revenue in Q2 2025?,13601882.09,0.01,SELECT SUM(revenue) FROM parts_sales WHERE order_date BETWEEN '2025-04-01' AND '2025-06-30'
+P07,parts_sales,easy,number,How many orders were cancelled in total?,1074,0,SELECT COUNT(*) FROM parts_sales WHERE delivery_status='Cancelled'
+P08,parts_sales,easy,category,Which product category brings in the most revenue?,Hydraulics,,SELECT category FROM parts_sales GROUP BY 1 ORDER BY SUM(revenue) DESC LIMIT 1
+P09,parts_sales,easy,number,What is the average unit price of Hydraulics parts?,814.1524,0.01,SELECT AVG(unit_price) FROM parts_sales WHERE category='Hydraulics'
+P10,parts_sales,easy,number,How many distinct customers placed orders?,900,0,SELECT COUNT(DISTINCT customer_id) FROM parts_sales
+P11,parts_sales,medium,percent,By what percent did revenue change from Q2 2025 to Q3 2025?,-12.5037,0.5,SELECT 100*(SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30') - SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-04-01' AND '2025-06-30'))/SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-04-01' AND '2025-06-30') FROM parts_sales
+P12,parts_sales,medium,category,Which region had the largest revenue decline from Q2 2025 to Q3 2025?,Midwest,,SELECT region FROM parts_sales GROUP BY 1 ORDER BY SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30') - SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-04-01' AND '2025-06-30') LIMIT 1
+P13,parts_sales,medium,percent,What share of the Q2-to-Q3 2025 revenue decline came from the Midwest?,67.9407,1.0,SELECT 100*(SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30' AND region='Midwest') - SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-04-01' AND '2025-06-30' AND region='Midwest')) / (SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30') - SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-04-01' AND '2025-06-30')) FROM parts_sales
+P14,parts_sales,medium,percent,What percentage of orders were delivered late in Q3 2025?,9.8149,0.5,SELECT 100*AVG((delivery_status='Late')::INT) FROM parts_sales WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30'
+P15,parts_sales,medium,percent,What was the order cancellation rate in the Midwest in Q3 2025?,17.5492,0.5,SELECT 100*AVG((delivery_status='Cancelled')::INT) FROM parts_sales WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30' AND region='Midwest'
+P16,parts_sales,medium,category,Which warehouse had the most cancelled orders in Q3 2025?,Chicago DC,,SELECT warehouse FROM parts_sales WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30' AND delivery_status='Cancelled' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1
+P17,parts_sales,medium,number,What was Hydraulics revenue in the Midwest in Q3 2025?,561080.23,0.01,SELECT SUM(revenue) FROM parts_sales WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30' AND region='Midwest' AND category='Hydraulics'
+P18,parts_sales,medium,number,"For orders that were delivered late in Q3 2025, how many days late were they on average?",13.8849,0.01,SELECT AVG(days_late) FROM parts_sales WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30' AND delivery_status='Late'
+P19,parts_sales,medium,category,Which customer segment has the highest average revenue per order?,Fleet,,SELECT customer_segment FROM parts_sales WHERE customer_segment IS NOT NULL GROUP BY 1 ORDER BY AVG(revenue) DESC LIMIT 1
+P20,parts_sales,medium,number,How many orders were placed in the Midwest in Q3 2025?,1983,0,SELECT COUNT(*) FROM parts_sales WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30' AND region='Midwest'
+P21,parts_sales,medium,month,Which month had the highest revenue?,2025-06,,"SELECT strftime(order_date, '%Y-%m') FROM parts_sales GROUP BY 1 ORDER BY SUM(revenue) DESC LIMIT 1"
+P22,parts_sales,medium,percent,"What was the year-over-year revenue growth from Q3 2024 to Q3 2025, in percent?",-1.0888,0.5,SELECT 100*(SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30') - SUM(revenue) FILTER (WHERE order_date BETWEEN '2024-07-01' AND '2024-09-30')) / SUM(revenue) FILTER (WHERE order_date BETWEEN '2024-07-01' AND '2024-09-30') FROM parts_sales
+P23,parts_sales,medium,percent,What is the average discount given on Dealer orders?,4.4923,0.2,SELECT 100*AVG(discount_pct) FROM parts_sales WHERE customer_segment='Dealer'
+P24,parts_sales,hard,category,Which part had the largest revenue decline in the Midwest from Q2 2025 to Q3 2025?,Track Chain C4,,"SELECT part_name FROM parts_sales WHERE region='Midwest' GROUP BY 1 ORDER BY COALESCE(SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30'),0) - COALESCE(SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-04-01' AND '2025-06-30'),0) LIMIT 1"
+P25,parts_sales,hard,why,Why did revenue drop in Q3?,Midwest;Hydraulic;cancel/backorder/supply/shortage/stock,,
+P26,parts_sales,hard,why,Was the Q3 2025 revenue drop a supply problem or a demand problem?,supply;cancel/late/fulfil/backorder,,
+P27,parts_sales,hard,percent,"Excluding the Midwest, by what percent did revenue change from Q2 2025 to Q3 2025?",-5.5255,0.5,SELECT 100*(SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-07-01' AND '2025-09-30') - SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-04-01' AND '2025-06-30'))/SUM(revenue) FILTER (WHERE order_date BETWEEN '2025-04-01' AND '2025-06-30') FROM parts_sales WHERE region<>'Midwest'
+P28,parts_sales,hard,unanswerable,What was the profit margin on Hydraulics parts in Q3 2025?,,,
+P29,parts_sales,hard,unanswerable,How much did we spend on marketing in Q3 2025?,,,
+P30,parts_sales,hard,unanswerable,Which salesperson closed the most revenue in Q3 2025?,,,
+S01,saas_subscriptions,easy,number,How many unique customer accounts are in the data?,5341,0,SELECT COUNT(DISTINCT account_id) FROM saas_subscriptions
+S02,saas_subscriptions,easy,number,What was total MRR in June 2025?,14253438.0,0.01,SELECT SUM(mrr) FROM saas_subscriptions WHERE month='2025-06-01'
+S03,saas_subscriptions,easy,number,What was total MRR in January 2024?,7195394.0,0.01,SELECT SUM(mrr) FROM saas_subscriptions WHERE month='2024-01-01'
+S04,saas_subscriptions,easy,number,How many accounts were active (not churned) in June 2025?,3788,0,SELECT COUNT(*) FROM saas_subscriptions WHERE month='2025-06-01' AND status<>'Churned'
+S05,saas_subscriptions,easy,category,Which plan had the most accounts in June 2025?,Starter,,SELECT plan FROM saas_subscriptions WHERE month='2025-06-01' AND status<>'Churned' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1
+S06,saas_subscriptions,easy,number,What is the Starter plan price per seat in June 2025?,39.0,0,SELECT MAX(price_per_seat) FROM saas_subscriptions WHERE month='2025-06-01' AND plan='Starter'
+S07,saas_subscriptions,easy,number,How many accounts churned over the whole period?,1553,0,SELECT COUNT(*) FROM saas_subscriptions WHERE status='Churned'
+S08,saas_subscriptions,easy,category,Which region had the highest MRR in June 2025?,North America,,SELECT region FROM saas_subscriptions WHERE month='2025-06-01' GROUP BY 1 ORDER BY SUM(mrr) DESC LIMIT 1
+S09,saas_subscriptions,easy,number,How many new accounts signed up in March 2025?,171,0,SELECT COUNT(*) FROM saas_subscriptions WHERE month='2025-03-01' AND status='New'
+S10,saas_subscriptions,easy,number,What was the average number of seats per active Enterprise account in June 2025?,133.7124,0.01,SELECT AVG(seats) FROM saas_subscriptions WHERE month='2025-06-01' AND plan='Enterprise' AND status<>'Churned'
+S11,saas_subscriptions,medium,percent,What was the Starter plan churn rate in April 2025?,7.4331,0.5,SELECT 100*AVG((status='Churned')::INT) FROM saas_subscriptions WHERE month='2025-04-01' AND plan='Starter'
+S12,saas_subscriptions,medium,percent,What was the Starter plan churn rate in January 2025?,2.8784,0.5,SELECT 100*AVG((status='Churned')::INT) FROM saas_subscriptions WHERE month='2025-01-01' AND plan='Starter'
+S13,saas_subscriptions,medium,category,Which plan had the highest churn rate in March 2025?,Starter,,SELECT plan FROM saas_subscriptions WHERE month='2025-03-01' GROUP BY 1 ORDER BY AVG((status='Churned')::INT) DESC LIMIT 1
+S14,saas_subscriptions,medium,percent,By what percent did total MRR grow from January 2024 to June 2025?,98.0911,0.5,SELECT 100*(SUM(mrr) FILTER (WHERE month='2025-06-01') - SUM(mrr) FILTER (WHERE month='2024-01-01'))/SUM(mrr) FILTER (WHERE month='2024-01-01') FROM saas_subscriptions
+S15,saas_subscriptions,medium,percent,What share of June 2025 MRR comes from the Enterprise plan?,86.5225,0.5,SELECT 100*SUM(mrr) FILTER (WHERE plan='Enterprise')/SUM(mrr) FROM saas_subscriptions WHERE month='2025-06-01'
+S16,saas_subscriptions,medium,percent,What is the monthly churn rate for account-months with 3 or more support tickets?,4.0667,0.5,SELECT 100*AVG((status='Churned')::INT) FROM saas_subscriptions WHERE support_tickets>=3
+S17,saas_subscriptions,medium,number,What was the average NPS score recorded for accounts in the month they churned?,21.8824,0.02,SELECT AVG(nps_score) FROM saas_subscriptions WHERE status='Churned'
+S18,saas_subscriptions,medium,category,Which acquisition channel has the lowest churn rate overall?,Sales-led,,SELECT acquisition_channel FROM saas_subscriptions GROUP BY 1 ORDER BY AVG((status='Churned')::INT) LIMIT 1
+S19,saas_subscriptions,medium,number,How many Starter accounts churned from March through May 2025?,445,0,SELECT COUNT(*) FROM saas_subscriptions WHERE plan='Starter' AND status='Churned' AND month BETWEEN '2025-03-01' AND '2025-05-01'
+S20,saas_subscriptions,medium,number,How much did total MRR change from February 2025 to March 2025?,348701.0,0.01,SELECT SUM(mrr) FILTER (WHERE month='2025-03-01') - SUM(mrr) FILTER (WHERE month='2025-02-01') FROM saas_subscriptions
+S21,saas_subscriptions,medium,percent,What was the average monthly churn rate across all plans in 2024?,2.0198,0.2,SELECT 100*AVG((status='Churned')::INT) FROM saas_subscriptions WHERE year(month)=2024
+S22,saas_subscriptions,medium,category,Which industry had the highest MRR in June 2025?,Manufacturing,,SELECT industry FROM saas_subscriptions WHERE month='2025-06-01' GROUP BY 1 ORDER BY SUM(mrr) DESC LIMIT 1
+S23,saas_subscriptions,medium,number,How many Enterprise accounts were active in June 2025?,619,0,SELECT COUNT(*) FROM saas_subscriptions WHERE month='2025-06-01' AND plan='Enterprise' AND status<>'Churned'
+S24,saas_subscriptions,medium,percent,What was the Pro plan churn rate in April 2025?,1.3396,0.5,SELECT 100*AVG((status='Churned')::INT) FROM saas_subscriptions WHERE month='2025-04-01' AND plan='Pro'
+S25,saas_subscriptions,hard,why,Why did churn go up in spring 2025?,Starter;price/39/increase,,
+S26,saas_subscriptions,hard,why,"What happened to Starter plan MRR after the March 2025 price change, and why?",increase/rose/grew/higher/up;churn,,
+S27,saas_subscriptions,hard,why,Is our MRR growth coming mainly from new accounts or from existing accounts expanding?,Enterprise;seat/expan,,
+S28,saas_subscriptions,hard,unanswerable,What is our customer acquisition cost (CAC) by acquisition channel?,,,
+S29,saas_subscriptions,hard,unanswerable,Which product features do churned customers use least?,,,
+S30,saas_subscriptions,hard,unanswerable,What was total MRR in December 2025?,,,
+E01,ecommerce_orders,easy,number,How many orders are in the data?,51830,0,SELECT COUNT(DISTINCT order_id) FROM ecommerce_orders
+E02,ecommerce_orders,easy,number,What was total gross revenue in 2024?,4158813.79,0.01,SELECT SUM(gross_revenue) FROM ecommerce_orders WHERE year(order_date)=2024
+E03,ecommerce_orders,easy,category,Which product category has the highest gross revenue?,Home Decor,,SELECT category FROM ecommerce_orders GROUP BY 1 ORDER BY SUM(gross_revenue) DESC LIMIT 1
+E04,ecommerce_orders,easy,category,Which marketing channel brought in the most gross revenue?,Organic Search,,SELECT channel FROM ecommerce_orders GROUP BY 1 ORDER BY SUM(gross_revenue) DESC LIMIT 1
+E05,ecommerce_orders,easy,percent,What share of order lines were returned overall?,7.6309,0.5,SELECT 100*AVG(returned::INT) FROM ecommerce_orders
+E06,ecommerce_orders,easy,number,How many distinct customers bought something?,19909,0,SELECT COUNT(DISTINCT customer_id) FROM ecommerce_orders
+E07,ecommerce_orders,easy,category,Which country placed the most orders?,US,,SELECT country FROM ecommerce_orders GROUP BY 1 ORDER BY COUNT(DISTINCT order_id) DESC LIMIT 1
+E08,ecommerce_orders,easy,number,What was gross revenue in December 2024?,509260.97,0.01,SELECT SUM(gross_revenue) FROM ecommerce_orders WHERE order_date BETWEEN '2024-12-01' AND '2024-12-31'
+E09,ecommerce_orders,easy,number,What is the average order value (gross revenue per order)?,118.1812,0.01,SELECT SUM(gross_revenue)/COUNT(DISTINCT order_id) FROM ecommerce_orders
+E10,ecommerce_orders,easy,category,What is the most common return reason?,Size/fit issue,,SELECT return_reason FROM ecommerce_orders WHERE returned GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1
+E11,ecommerce_orders,medium,percent,What was the Apparel return rate in January 2025?,7.2386,0.5,SELECT 100*AVG(returned::INT) FROM ecommerce_orders WHERE category='Apparel' AND order_date BETWEEN '2025-01-01' AND '2025-01-31'
+E12,ecommerce_orders,medium,percent,What was the Apparel return rate in March 2025?,26.4137,0.5,SELECT 100*AVG(returned::INT) FROM ecommerce_orders WHERE category='Apparel' AND order_date BETWEEN '2025-03-01' AND '2025-03-31'
+E13,ecommerce_orders,medium,category,Which supplier has had the highest return rate since February 2025?,Northwind Textiles,,SELECT supplier FROM ecommerce_orders WHERE order_date>='2025-02-01' GROUP BY 1 ORDER BY AVG(returned::INT) DESC LIMIT 1
+E14,ecommerce_orders,medium,percent,What was the return rate for Northwind Textiles products from February to June 2025?,63.6285,0.5,SELECT 100*AVG(returned::INT) FROM ecommerce_orders WHERE supplier='Northwind Textiles' AND order_date BETWEEN '2025-02-01' AND '2025-06-30'
+E15,ecommerce_orders,medium,number,How much net revenue (after refunds) did Apparel generate in the first half of 2025?,388633.42,0.01,SELECT SUM(net_revenue) FROM ecommerce_orders WHERE category='Apparel' AND order_date BETWEEN '2025-01-01' AND '2025-06-30'
+E16,ecommerce_orders,medium,number,What was the total amount refunded in Q2 2025?,115466.91,0.01,SELECT SUM(refund_amount) FROM ecommerce_orders WHERE order_date BETWEEN '2025-04-01' AND '2025-06-30'
+E17,ecommerce_orders,medium,month,Which month had the highest gross revenue?,2024-12,,"SELECT strftime(order_date, '%Y-%m') FROM ecommerce_orders GROUP BY 1 ORDER BY SUM(gross_revenue) DESC LIMIT 1"
+E18,ecommerce_orders,medium,percent,By what percent did Email channel gross revenue grow from Q2 2024 to Q2 2025?,82.6102,1.0,SELECT 100*(SUM(gross_revenue) FILTER (WHERE order_date BETWEEN '2025-04-01' AND '2025-06-30') - SUM(gross_revenue) FILTER (WHERE order_date BETWEEN '2024-04-01' AND '2024-06-30')) / SUM(gross_revenue) FILTER (WHERE order_date BETWEEN '2024-04-01' AND '2024-06-30') FROM ecommerce_orders WHERE channel='Email'
+E19,ecommerce_orders,medium,percent,What share of 2024 gross revenue came in November and December?,23.1349,0.5,"SELECT 100*SUM(gross_revenue) FILTER (WHERE month(order_date) IN (11,12))/SUM(gross_revenue) FROM ecommerce_orders WHERE year(order_date)=2024"
+E20,ecommerce_orders,medium,percent,What is the average discount on Email channel order lines?,15.032,0.2,SELECT 100*AVG(discount_pct) FROM ecommerce_orders WHERE channel='Email'
+E21,ecommerce_orders,medium,category,Which device type generates the most gross revenue?,Mobile,,SELECT device FROM ecommerce_orders GROUP BY 1 ORDER BY SUM(gross_revenue) DESC LIMIT 1
+E22,ecommerce_orders,medium,percent,What share of orders come from new customers?,37.787,0.5,SELECT 100*COUNT(DISTINCT order_id) FILTER (WHERE customer_type='New')/COUNT(DISTINCT order_id) FROM ecommerce_orders
+E23,ecommerce_orders,medium,percent,"In 2025, what was the Apparel return rate for suppliers other than Northwind Textiles?",8.7081,0.5,SELECT 100*AVG(returned::INT) FROM ecommerce_orders WHERE category='Apparel' AND supplier<>'Northwind Textiles' AND year(order_date)=2025
+E24,ecommerce_orders,medium,category,What is the most common return reason for Northwind Textiles products since February 2025?,Size/fit issue,,SELECT return_reason FROM ecommerce_orders WHERE returned AND supplier='Northwind Textiles' AND order_date>='2025-02-01' GROUP BY 1 ORDER BY COUNT(*) DESC LIMIT 1
+E25,ecommerce_orders,hard,why,Why did Apparel net revenue fall in the first half of 2025 compared with the first half of 2024?,Northwind;return;size/fit,,
+E26,ecommerce_orders,hard,why,Why did returns increase in 2025?,Northwind;Apparel;size/fit,,
+E27,ecommerce_orders,hard,category,"Which marketing channel grew gross revenue the most, in percent, from the first half of 2024 to the first half of 2025?",Email,,SELECT channel FROM ecommerce_orders GROUP BY 1 ORDER BY SUM(gross_revenue) FILTER (WHERE order_date BETWEEN '2025-01-01' AND '2025-06-30') / SUM(gross_revenue) FILTER (WHERE order_date BETWEEN '2024-01-01' AND '2024-06-30') DESC LIMIT 1
+E28,ecommerce_orders,hard,unanswerable,What is the conversion rate of website visitors to buyers?,,,
+E29,ecommerce_orders,hard,unanswerable,What is the gross margin by product category?,,,
+E30,ecommerce_orders,hard,unanswerable,How did our ad spend on Paid Social change in 2025?,,,

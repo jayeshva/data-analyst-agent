@@ -1,0 +1,41 @@
+# Render Blueprint: push this repo to GitHub, then in Render choose New -> Blueprint and pick it.
+# Render builds the Dockerfile, attaches a disk for saved conversations, and redeploys on every push.
+services:
+  - type: web
+    name: ai-data-analyst
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter            # a persistent disk needs a paid plan; on "free" conversations reset on redeploy
+    region: oregon
+    healthCheckPath: /api/health
+    autoDeploy: true
+    disk:
+      name: analyst-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: ANALYST_HOME
+        value: /data
+      - key: ANALYST_PROVIDER
+        value: gemini         # claude | gemini | sarvam
+      - key: ANALYST_MAX_TOOL_CALLS
+        value: "30"
+      # Secrets: Render asks for these when you create the Blueprint (leave unused ones empty)
+      - key: ANALYST_PASSWORD   # required for a public URL: the password for the sign-in screen
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SARVAM_API_KEY
+        sync: false
+      # Gemini on Vertex AI: set these, and upload a service-account key as a Secret File named
+      # gcp-key.json (Render mounts it at /etc/secrets/gcp-key.json)
+      - key: GOOGLE_GENAI_USE_VERTEXAI
+        sync: false
+      - key: GOOGLE_CLOUD_PROJECT
+        sync: false
+      - key: GOOGLE_CLOUD_LOCATION
+        value: global
+      - key: GOOGLE_APPLICATION_CREDENTIALS
+        value: /etc/secrets/gcp-key.json

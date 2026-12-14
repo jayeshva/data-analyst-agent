@@ -1,0 +1,25 @@
+# One command:   docker compose up --build      then open http://localhost:8000
+# Stop:          docker compose down            (saved conversations stay in the "analyst-data" volume)
+# Wipe data:     docker compose down -v
+services:
+  analyst:
+    build: .
+    image: ai-data-analyst
+    ports:
+      - "${PORT:-8000}:8000"
+    env_file:
+      - path: .env           # API keys and settings (copy .env.example to .env)
+        required: false
+    environment:
+      ANALYST_HOME: /data
+      # Gemini on Vertex AI signs in with your gcloud login, mounted below
+      CLOUDSDK_CONFIG: /home/analyst/.config/gcloud
+    volumes:
+      - analyst-data:/data
+      # Vertex AI: your `gcloud auth application-default login` credentials (read-only).
+      # Not using Vertex? This is harmless; remove it if you like.
+      - ${HOME}/.config/gcloud:/home/analyst/.config/gcloud:ro
+    restart: unless-stopped
+
+volumes:
+  analyst-data:
