@@ -22,14 +22,31 @@ def use_vertex() -> bool:
     return os.getenv("GOOGLE_GENAI_USE_VERTEXAI", "").strip().lower() in ("1", "true", "yes")
 
 
+def adc_available() -> bool:
+    """Whether Application Default Credentials exist on this machine, checked from files only
+    (no network): a service-account file, or a `gcloud auth application-default login`.
+    ANALYST_VERTEX_AUTH=adc forces ADC (e.g. on Google Cloud, where the metadata server signs in)."""
+    if os.getenv("ANALYST_VERTEX_AUTH", "").strip().lower() == "adc":
+        return True
+    sa = os.getenv("GOOGLE_APPLICATION_CREDENTIALS")
+    if sa and os.path.isfile(sa):
+        return True
+    gcloud = os.getenv("CLOUDSDK_CONFIG") or os.path.join(os.path.expanduser("~"), ".config", "gcloud")
+    return os.path.isfile(os.path.join(gcloud, "application_default_credentials.json"))
+
+
 def client_kwargs() -> dict[str, Any] | None:
-    """Arguments for genai.Client from the environment, or None if nothing is configured."""
+    """Arguments for genai.Client from the environment, or None if nothing is configured.
+
+    Vertex AI: project + Application Default Credentials when those credentials exist here;
+    otherwise the Vertex API key (express mode). So the same .env works on a laptop with a
+    gcloud login and on a host such as Render that only has the key."""
     if use_vertex():
         project = os.getenv("GOOGLE_CLOUD_PROJECT")
-        if project:  # Application Default Credentials
+        key = os.getenv("VERTEX_API_KEY") or os.getenv("GOOGLE_API_KEY")
+        if project and (adc_available() or not key):
             return {"vertexai": True, "project": project,
                     "location": os.getenv("GOOGLE_CLOUD_LOCATION") or "global"}
-        key = os.getenv("VERTEX_API_KEY") or os.getenv("GOOGLE_API_KEY")
         return {"vertexai": True, "api_key": key} if key else None
     key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY")
     return {"api_key": key} if key else None
@@ -119,8 +136,9 @@ class GeminiProvider(LLMProvider):
             raise LLMError(_error_text(e, self.model, vertex=use_vertex())) from e
         except auth_errors.GoogleAuthError as e:
             raise LLMError(
-                "Google Cloud sign-in failed. Run `gcloud auth application-default login` "
-                f"(or set GOOGLE_APPLICATION_CREDENTIALS to a service-account file), then restart the server. ({e})"
+                "Google Cloud sign-in failed. Set VERTEX_API_KEY (works anywhere, including hosted "
+                "deployments), or run `gcloud auth application-default login`, or set "
+                f"GOOGLE_APPLICATION_CREDENTIALS to a service-account file; then restart the server. ({e})"
             ) from e
 
         u = resp.usage_metadata

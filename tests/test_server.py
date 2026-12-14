@@ -111,3 +111,38 @@ def test_upload_formats_and_new_chat(client):
     # deleting the copy keeps the original's files
     client.delete(f"/api/conversations/{fresh['id']}")
     assert client.get(f"/api/conversations/{c['id']}").status_code == 200
+
+
+def test_saved_datasets_outlive_their_chat(client):
+    csv = b"day,amount\n2025-01-01,10\n2025-01-02,15\n"
+    c = client.post("/api/conversations/upload", files=[("files", ("sales.csv", csv, "text/csv"))]).json()
+    assert c["can_save"] and c["saved_dataset"] is None
+
+    d = client.post("/api/datasets", json={"conversation_id": c["id"], "name": "Daily sales"}).json()
+    assert d["name"] == "Daily sales" and d["tables"] == 1 and d["rows"] == 2 and d["files"] == ["sales.csv"]
+    assert client.get(f"/api/conversations/{c['id']}").json()["saved_dataset"] == d["id"]
+    # saving again returns the same dataset instead of a duplicate
+    assert client.post("/api/datasets", json={"conversation_id": c["id"]}).json()["id"] == d["id"]
+
+    # the dataset survives deleting the chat it came from, and starts new chats
+    client.delete(f"/api/conversations/{c['id']}")
+    assert [x["id"] for x in client.get("/api/datasets").json()] == [d["id"]]
+    new = client.post("/api/conversations", json={"dataset": d["id"]}).json()
+    assert new["name"] == "Daily sales" and new["tables"][0]["rows"] == 2 and new["saved_dataset"] == d["id"]
+
+    client.patch(f"/api/datasets/{d['id']}", json={"name": "Sales by day"})
+    assert client.get("/api/datasets").json()[0]["name"] == "Sales by day"
+    # deleting the dataset keeps chats made from it (they have their own copy)
+    assert client.delete(f"/api/datasets/{d['id']}").status_code == 200
+    assert client.get(f"/api/conversations/{new['id']}").status_code == 200
+    assert client.get("/api/datasets").json() == []
+
+
+def test_upload_can_save_directly_and_demos_cannot_be_saved(client):
+    csv = b"a,b\n1,2\n"
+    c = client.post("/api/conversations/upload", data={"save": "true"},
+                    files=[("files", ("t.csv", csv, "text/csv"))]).json()
+    assert c["saved_dataset"] is not None
+    demo = client.post("/api/conversations", json={"demo": "parts_sales"}).json()
+    assert not demo["can_save"]
+    assert client.post("/api/datasets", json={"conversation_id": demo["id"]}).status_code == 400

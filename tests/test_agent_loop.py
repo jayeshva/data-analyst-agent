@@ -129,3 +129,28 @@ def test_unanswerable_and_ungrounded_scoring(sales_csv):
     sc = score({"type": "number", "expected": "2250", "tolerance": "0.01"}, res)
     assert sc.correct_answer and not sc.correct_reasoning  # 37% was never queried
     assert [n.text for n in res.grounding.ungrounded] == ["37%"]
+
+
+def test_stop_ends_cleanly_and_the_chat_can_continue(sales_csv):
+    store = DataStore.from_csvs([sales_csv])
+    client = FakeClient([
+        resp(tool(1, "run_sql", purpose="a", sql="SELECT COUNT(*) AS n FROM sales")),
+        resp(text("Picking up where we stopped."), stop="end_turn"),
+    ])
+    agent = AnalystAgent(store, client=client)
+    create = client._create
+
+    def press_stop_during_the_call(**kw):  # the user presses Stop while the model is answering
+        agent.stop()
+        return create(**kw)
+
+    client.beta.messages.create = press_stop_during_the_call
+    res = agent.run("How many orders?")
+    assert res.stop == "stopped" and res.tool_calls == 0
+    # the pending tool call was answered, so the history is valid for the next question
+    last = agent.llm.messages[-1]["content"][0]
+    assert last["type"] == "tool_result" and "Stop" in last["content"]
+
+    client.beta.messages.create = create
+    follow = agent.run("Continue")
+    assert follow.stop == "text_only" and follow.final_text.startswith("Picking up")

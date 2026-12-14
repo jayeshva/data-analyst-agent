@@ -85,6 +85,18 @@ export interface ConversationInfo {
   settings: SessionSettings;
   costs: Record<string, number>;
   turns: SavedTurn[];
+  can_save: boolean; // uploaded data (demos are always available)
+  saved_dataset: string | null; // id in "Your datasets", if this data is saved there
+}
+
+export interface SavedDataset {
+  id: string;
+  name: string;
+  tables: number;
+  rows: number;
+  files: string[];
+  size_mb: number;
+  created_at: string;
 }
 
 export interface Demo {
@@ -153,7 +165,7 @@ export type StreamEvent =
   | {
       kind: "done";
       turn_id?: string;
-      stop: "completed" | "text_only" | "step_limit" | "refusal" | "api_error";
+      stop: "completed" | "text_only" | "step_limit" | "refusal" | "api_error" | "stopped";
       tool_calls: number;
       llm_calls: number;
       budget?: number; // tool calls this question was given (adaptive)
@@ -217,10 +229,30 @@ export const api = {
   newChat: (copyFrom: string, provider: ProviderId) =>
     post("/api/conversations", { copy_from: copyFrom, provider }).then((r) => json<ConversationInfo>(r)),
 
-  upload: (files: File[], provider: ProviderId) => {
+  stop: (id: string) => post(`/api/conversations/${id}/stop`, {}).then((r) => json<{ stopping: boolean }>(r)),
+
+  datasets: () => fetch("/api/datasets").then((r) => json<SavedDataset[]>(r)),
+
+  saveDataset: (conversationId: string, name?: string) =>
+    post("/api/datasets", { conversation_id: conversationId, name }).then((r) => json<SavedDataset>(r)),
+
+  renameDataset: (id: string, name: string) =>
+    fetch(`/api/datasets/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name }),
+    }).then((r) => json<SavedDataset>(r)),
+
+  deleteDataset: (id: string) => fetch(`/api/datasets/${id}`, { method: "DELETE" }).then((r) => json<{ ok: boolean }>(r)),
+
+  openDataset: (dataset: string, provider: ProviderId) =>
+    post("/api/conversations", { dataset, provider }).then((r) => json<ConversationInfo>(r)),
+
+  upload: (files: File[], provider: ProviderId, save = false) => {
     const body = new FormData();
     files.forEach((f) => body.append("files", f));
     body.append("provider", provider);
+    body.append("save", String(save));
     return fetch("/api/conversations/upload", { method: "POST", body }).then((r) => json<ConversationInfo>(r));
   },
 

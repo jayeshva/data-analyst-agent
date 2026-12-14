@@ -29,9 +29,12 @@ services:
         sync: false
       - key: SARVAM_API_KEY
         sync: false
-      # Gemini on Vertex AI: set these, and upload a service-account key as a Secret File named
-      # gcp-key.json (Render mounts it at /etc/secrets/gcp-key.json)
+      # Gemini on Vertex AI: GOOGLE_GENAI_USE_VERTEXAI=true plus VERTEX_API_KEY is enough.
+      # (Or upload a service-account key as a Secret File named gcp-key.json and set
+      # GOOGLE_CLOUD_PROJECT; it is used when that file exists, otherwise the key is.)
       - key: GOOGLE_GENAI_USE_VERTEXAI
+        sync: false
+      - key: VERTEX_API_KEY
         sync: false
       - key: GOOGLE_CLOUD_PROJECT
         sync: false

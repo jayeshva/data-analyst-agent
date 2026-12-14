@@ -20,6 +20,7 @@ the toolbox) travel in the run *context*, not in the checkpointed state.
 
 from __future__ import annotations
 
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -94,6 +95,10 @@ class AgentContext:
     synced: bool = False  # provider history / results restored from the checkpoint
     run: RunScratch | None = None
     writer: Callable[[Any], None] | None = None
+    cancel: threading.Event = field(default_factory=threading.Event)  # set by the Stop button
+
+    def stopped(self) -> bool:
+        return self.cancel.is_set()
 
     def emit(self, kind: str, **data) -> dict:
         ev = {"kind": kind, **data}
@@ -105,9 +110,22 @@ class AgentContext:
 
     def live(self, channel: str, text: str) -> None:
         """A streamed piece of the model's reasoning or text: sent to the UI, not saved. The full
-        text is emitted (and saved) as a thinking/text event once the model call finishes."""
+        text is emitted (and saved) as a thinking/text event once the model call finishes.
+        Raises Stopped when the user pressed Stop, which ends the streaming call early."""
+        if self.cancel.is_set():
+            raise Stopped()
         if self.writer is not None:
             self.writer({"kind": "delta", "channel": channel, "text": text})
+
+
+class Stopped(Exception):
+    """The user pressed Stop."""
+
+
+def _stop(ctx: AgentContext) -> dict:
+    ctx.run.stop = "stopped"
+    ctx.emit("warning", message="Stopped by you. Ask a follow-up to continue from here.")
+    return {"next": "finalize"}
 
 
 def _ctx(runtime: Runtime) -> AgentContext:
@@ -166,12 +184,17 @@ def start_turn(state: AnalystState, runtime: Runtime[AgentContext]) -> dict:
 def call_model(state: AnalystState, runtime: Runtime[AgentContext]) -> dict:
     ctx = _ctx(runtime)
     run, s = ctx.run, ctx.settings
+    if ctx.stopped():
+        return _stop(ctx)
     if run.llm_calls >= run.budget + 6:
         run.stop = "step_limit"
         ctx.emit("warning", message="Stopped: too many model turns.")
         return {"next": "finalize"}
     try:
         turn = ctx.llm.complete(on_delta=ctx.live)
+    except Stopped:
+        # the call was cut off mid-stream: nothing was added to the model's history
+        return _stop(ctx)
     except LLMError as e:
         run.stop = "api_error"
         ctx.emit("error", message=str(e))
@@ -209,6 +232,10 @@ def run_tools(state: AnalystState, runtime: Runtime[AgentContext]) -> dict:
     run, s = ctx.run, ctx.settings
     results: list[ToolResult] = []
     for call in run.pending:
+        if ctx.stopped():
+            # answer every pending call, so the model's history stays valid for the next question
+            results.append(ToolResult(call.id, call.name, "Not run: the user pressed Stop.", True))
+            continue
         if run.model_stop == "max_tokens":
             results.append(ToolResult(call.id, call.name, "Your response was cut off before this call "
                                       "finished. Retry with a shorter step.", True))
@@ -257,6 +284,8 @@ def run_tools(state: AnalystState, runtime: Runtime[AgentContext]) -> dict:
                  **artifact_payload(out.artifact, ctx.store))
     run.pending = []
     ctx.llm.add_tool_results(results)
+    if ctx.stopped() and run.report is None:
+        return _stop(ctx)
 
     if run.report is not None:
         return {"next": "finalize"}

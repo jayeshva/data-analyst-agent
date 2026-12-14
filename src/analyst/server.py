@@ -8,14 +8,18 @@ Endpoints
   GET    /api/providers                          LLM providers (Claude, Gemini, Sarvam) and whether a key is set
   GET    /api/demos                              demo datasets and example questions
   GET    /api/formats                            file types that can be uploaded
+  GET    /api/datasets                           saved datasets (uploads kept for reuse)
+  POST   /api/datasets                           {"conversation_id": "...", "name": "..."} save that chat's upload
+  PATCH  /api/datasets/{id}  DELETE /api/datasets/{id}   rename / delete a saved dataset
   GET    /api/conversations                      saved conversations, newest first
-  POST   /api/conversations                      {"demo": "parts_sales"} or {"copy_from": "<id>"}, + "provider"
+  POST   /api/conversations                      {"demo": ...}, {"dataset": "<saved id>"} or {"copy_from": "<id>"}, + "provider"
   POST   /api/conversations/upload               multipart files (+ optional "provider") -> new conversation
   GET    /api/conversations/{id}                 profile, settings and every saved turn
   PATCH  /api/conversations/{id}                 {"title": "..."} rename
   DELETE /api/conversations/{id}                 delete the conversation, its checkpoints and uploaded files
   DELETE /api/conversations                      delete all conversations
   POST   /api/conversations/{id}/ask             {"question": "..."} -> Server-Sent Events, one per agent step
+  POST   /api/conversations/{id}/stop            stop the question that is running
   POST   /api/conversations/{id}/provider        {"provider": "sarvam"} -> continue on another model
   GET    /api/conversations/{id}/tables/{table}  first rows of a table
   GET    /api/conversations/{id}/html/{rid}      HTML report written by the agent (?download=1)
@@ -44,7 +48,7 @@ from .config import SETTINGS
 from .conversations import ConversationGone, ConversationManager, Live
 from .datastore import profile_summary
 from .html_report import CSP, build_agent_report, render_report
-from .llm import DEFAULT_PROVIDER, PROVIDERS, provider_info
+from .llm import DEFAULT_PROVIDER, PROVIDERS, has_credentials, provider_info
 from .loaders import SUPPORTED, file_kind
 from .payloads import frame_payload
 
@@ -131,6 +135,8 @@ def _payload(live: Live, with_turns: bool = True) -> dict:
         "settings": _settings(live),
         "costs": {k: round(v, 4) for k, v in (state.get("costs") or {}).items()},
         "questions": demo.get("questions", []),
+        "can_save": meta["source"] == "upload" or meta["source"].startswith("dataset:"),
+        "saved_dataset": manager().saved_from(meta["id"], meta["source"]),
     }
     if with_turns:
         out["turns"] = state.get("turns", [])
@@ -197,6 +203,7 @@ def logout(response: Response) -> dict:
 
 class NewConversation(BaseModel):
     demo: str | None = None
+    dataset: str | None = None  # a saved dataset id
     copy_from: str | None = None
     provider: str | None = None
 
@@ -220,7 +227,11 @@ def health() -> dict:
 
 @app.get("/api/providers")
 def providers() -> dict:
-    return {"default": DEFAULT_PROVIDER, "providers": [provider_info(p) for p in PROVIDERS]}
+    infos = [provider_info(p) for p in PROVIDERS]
+    # start new chats on the configured default, or on the first model that has a key
+    usable = [i["id"] for i in infos if i["available"]]
+    default = DEFAULT_PROVIDER if DEFAULT_PROVIDER in usable or not usable else usable[0]
+    return {"default": default, "providers": infos}
 
 
 @app.get("/api/formats")
@@ -251,11 +262,21 @@ def create_conversation(req: NewConversation) -> dict:
             raise HTTPException(404, f"Unknown demo dataset '{req.demo}'.")
         live = _create(m.new_id(), DEMOS[req.demo]["title"], f"demo:{req.demo}", [DATA_DIR / f"{req.demo}.csv"],
                        req.provider)
+    elif req.dataset:
+        ds = m.dataset(req.dataset)
+        if ds is None:
+            raise HTTPException(404, "That saved dataset no longer exists.")
+        cid = m.new_id()
+        dest = m.upload_dir(cid)  # the chat gets its own copy, so deleting the dataset keeps the chat
+        files = [Path(_copy(Path(f), dest)) for f in ds["files"] if Path(f).exists()]
+        if not files:
+            raise HTTPException(410, "The files of that saved dataset are missing.")
+        live = _create(cid, ds["name"], f"dataset:{ds['id']}", files, req.provider)
     elif req.copy_from:
         src = _open(req.copy_from).meta
         cid = m.new_id()
         files = [Path(f) for f in src["files"]]
-        if src["source"] == "upload":  # give the new chat its own copy, so deleting one keeps the other
+        if not src["source"].startswith("demo:"):  # give the new chat its own copy, so deleting one keeps the other
             dest = m.upload_dir(cid)
             files = [Path(_copy(f, dest)) for f in files]
         live = _create(cid, src["dataset"], src["source"], files, req.provider or src["provider"])
@@ -268,8 +289,53 @@ def _copy(src: Path, dest_dir: Path) -> str:
     return shutil.copy2(src, dest_dir / src.name)
 
 
+class SaveDataset(BaseModel):
+    conversation_id: str
+    name: str | None = Field(None, max_length=120)
+
+
+class RenameDataset(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+def _dataset_out(d: dict) -> dict:
+    return {"id": d["id"], "name": d["name"], "tables": d["tables"], "rows": d["rows"],
+            "files": [Path(f).name for f in d["files"]], "size_mb": round(d["size_bytes"] / 1e6, 2),
+            "created_at": d["created_at"]}
+
+
+@app.get("/api/datasets")
+def list_datasets() -> list[dict]:
+    return [_dataset_out(d) for d in manager().list_datasets()]
+
+
+@app.post("/api/datasets")
+def save_dataset(req: SaveDataset) -> dict:
+    live = _open(req.conversation_id)
+    try:
+        return _dataset_out(manager().save_dataset(live, req.name))
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from e
+
+
+@app.patch("/api/datasets/{did}")
+def rename_dataset(did: str, req: RenameDataset) -> dict:
+    if manager().dataset(did) is None:
+        raise HTTPException(404, "Unknown dataset.")
+    manager().rename_dataset(did, req.name)
+    return _dataset_out(manager().dataset(did))
+
+
+@app.delete("/api/datasets/{did}")
+def delete_dataset(did: str) -> dict:
+    if not manager().delete_dataset(did):
+        raise HTTPException(404, "Unknown dataset.")
+    return {"ok": True}
+
+
 @app.post("/api/conversations/upload")
-async def upload_conversation(files: list[UploadFile] = File(...), provider: str | None = Form(None)) -> dict:
+async def upload_conversation(files: list[UploadFile] = File(...), provider: str | None = Form(None),
+                              save: bool = Form(False)) -> dict:
     _check_provider(provider)
     if not files:
         raise HTTPException(400, "No files uploaded.")
@@ -292,7 +358,10 @@ async def upload_conversation(files: list[UploadFile] = File(...), provider: str
                     out.write(chunk)
             paths.append(dest)
         dataset = paths[0].stem if len(paths) == 1 else f"{paths[0].stem} + {len(paths) - 1} more"
-        return _payload(_create(cid, dataset, "upload", paths, provider))
+        live = _create(cid, dataset, "upload", paths, provider)
+        if save:  # "keep this dataset" was ticked when uploading
+            manager().save_dataset(live)
+        return _payload(live)
     except HTTPException:
         shutil.rmtree(dest_dir, ignore_errors=True)
         raise
@@ -358,10 +427,22 @@ def ask(cid: str, req: AskRequest) -> StreamingResponse:
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+@app.post("/api/conversations/{cid}/stop")
+def stop_question(cid: str) -> dict:
+    live = _open(cid)
+    running = live.busy.locked()
+    if running:
+        live.agent.stop()
+    return {"stopping": running}
+
+
 @app.post("/api/conversations/{cid}/provider")
 def switch_provider(cid: str, req: ProviderRequest) -> dict:
     live = _open(cid)
     pid = _check_provider(req.provider)
+    if pid != live.agent.llm.id and not has_credentials(pid):
+        info = provider_info(pid)
+        raise HTTPException(400, f"{info['label']} is not available on this server: {info['key_hint']}.")
     if live.busy.locked():
         raise HTTPException(409, "Still working on the previous question.")
     if pid != live.agent.llm.id:

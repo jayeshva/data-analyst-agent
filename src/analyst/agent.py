@@ -90,9 +90,16 @@ class AnalystAgent:
     def stream(self, question: str, turn_id: str | None = None) -> Iterator[dict]:
         """Run one question to completion, yielding JSON-safe events as they happen."""
         tid = turn_id or uuid.uuid4().hex[:12]
+        self.ctx.cancel.clear()
         # durability="exit": the conversation is checkpointed once, when the question finishes
         yield from self.graph.stream({"question": question, "turn_id": tid}, self.config, context=self.ctx,
                                      stream_mode="custom", durability="exit")
+
+    def stop(self) -> None:
+        """Ask the running question to stop. It ends at the next safe point (between steps, or as
+        soon as the model sends more streamed text), answers any pending tool calls with "stopped"
+        so the history stays valid, and saves the turn so far."""
+        self.ctx.cancel.set()
 
     def ask(self, question: str) -> Iterator[Event]:
         """Complete events only (streamed reasoning/text pieces are skipped; the full text follows)."""

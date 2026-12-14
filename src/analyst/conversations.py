@@ -55,6 +55,8 @@ class ConversationManager:
         self.home = Path(home or os.getenv("ANALYST_HOME") or ROOT / "var")
         self.uploads = self.home / "uploads"
         self.uploads.mkdir(parents=True, exist_ok=True)
+        self.library = self.home / "datasets"  # saved datasets, reusable in new chats
+        self.library.mkdir(parents=True, exist_ok=True)
         self.max_live = max_live or int(os.getenv("ANALYST_MAX_OPEN", "6"))
         self._db = sqlite3.connect(self.home / "conversations.sqlite", check_same_thread=False)
         self._db.row_factory = sqlite3.Row
@@ -64,6 +66,9 @@ class ConversationManager:
                 id TEXT PRIMARY KEY, title TEXT NOT NULL, dataset TEXT NOT NULL, source TEXT NOT NULL,
                 files TEXT NOT NULL, provider TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
                 turns INTEGER NOT NULL DEFAULT 0)""")
+            self._db.execute("""CREATE TABLE IF NOT EXISTS datasets (
+                id TEXT PRIMARY KEY, name TEXT NOT NULL, files TEXT NOT NULL, tables INTEGER NOT NULL,
+                rows INTEGER NOT NULL, size_bytes INTEGER NOT NULL, origin TEXT, created_at TEXT NOT NULL)""")
         self.saver = SqliteSaver(sqlite3.connect(self.home / "checkpoints.sqlite", check_same_thread=False))
         self.saver.setup()
         self.graph = build_graph(self.saver)
@@ -162,6 +167,61 @@ class ConversationManager:
                 pass
         return n
 
+    # ------------------------------------------------------------------ saved datasets
+    def list_datasets(self) -> list[dict]:
+        with self._db_lock:
+            rows = self._db.execute("SELECT * FROM datasets ORDER BY created_at DESC").fetchall()
+        return [_dataset(r) for r in rows]
+
+    def dataset(self, did: str) -> dict | None:
+        with self._db_lock:
+            r = self._db.execute("SELECT * FROM datasets WHERE id = ?", (did,)).fetchone()
+        return _dataset(r) if r else None
+
+    def saved_from(self, cid: str, source: str) -> str | None:
+        """The saved dataset this conversation's data belongs to, if any."""
+        if source.startswith("dataset:") and self.dataset(source.removeprefix("dataset:")):
+            return source.removeprefix("dataset:")
+        with self._db_lock:
+            r = self._db.execute("SELECT id FROM datasets WHERE origin = ?", (cid,)).fetchone()
+        return r["id"] if r else None
+
+    def save_dataset(self, live: Live, name: str | None = None) -> dict:
+        """Copy a conversation's uploaded files into the library (once per conversation)."""
+        meta = live.meta
+        if not (meta["source"] == "upload" or meta["source"].startswith("dataset:")):
+            raise ValueError("Only uploaded data can be saved; demo datasets are always available.")
+        existing = self.saved_from(meta["id"], meta["source"])
+        if existing:
+            return self.dataset(existing)
+        did = uuid.uuid4().hex[:12]
+        dest = self.library / did
+        dest.mkdir(parents=True, exist_ok=True)
+        files = [Path(shutil.copy2(f, dest / Path(f).name)) for f in meta["files"]]
+        prof = live.agent.profile
+        rec = {"id": did, "name": (name or meta["dataset"]).strip()[:120] or meta["dataset"],
+               "files": [str(f) for f in files], "tables": len(prof),
+               "rows": sum(int(p.get("rows", 0)) for p in prof.values()),
+               "size_bytes": sum(f.stat().st_size for f in files), "origin": meta["id"], "created_at": _now()}
+        with self._db_lock, self._db:
+            self._db.execute(
+                "INSERT INTO datasets (id, name, files, tables, rows, size_bytes, origin, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (did, rec["name"], json.dumps(rec["files"]), rec["tables"], rec["rows"], rec["size_bytes"],
+                 rec["origin"], rec["created_at"]))
+        return self.dataset(did)
+
+    def rename_dataset(self, did: str, name: str) -> None:
+        with self._db_lock, self._db:
+            self._db.execute("UPDATE datasets SET name = ? WHERE id = ?", (name.strip()[:120] or "Untitled", did))
+
+    def delete_dataset(self, did: str) -> bool:
+        """Remove a saved dataset. Chats made from it keep working: each has its own copy."""
+        with self._db_lock, self._db:
+            n = self._db.execute("DELETE FROM datasets WHERE id = ?", (did,)).rowcount
+        shutil.rmtree(self.library / did, ignore_errors=True)
+        return n > 0
+
     def rename(self, cid: str, title: str) -> None:
         self._update(cid, title=title.strip()[:120] or "Untitled", updated_at=_now())
 
@@ -189,6 +249,12 @@ def clean_title(raw: object) -> str:
         return ""
     t = " ".join(raw.split()).strip(" \"'`*#.")
     return _clip(t, 60) if len(t) >= 3 else ""
+
+
+def _dataset(r: sqlite3.Row) -> dict:
+    d = dict(r)
+    d["files"] = json.loads(d["files"])
+    return d
 
 
 def _meta(r: sqlite3.Row) -> dict:

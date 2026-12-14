@@ -10,14 +10,17 @@ import {
   type ProviderId,
   type ProviderInfo,
   type ReportEvent,
+  type SavedDataset,
   type SavedTurn,
   type StreamEvent,
 } from "./api";
 import { HtmlReportCard, ReportCard, TextAnswer } from "./components/ReportCard";
+import { SaveDatasetButton } from "./components/Datasets";
 import { Brand, Composer, ProfilePanel, Sidebar, Welcome } from "./components/Shell";
 import { Trace, TraceToggle, buildSteps } from "./components/Trace";
 
 const LAST = "analyst:last-conversation";
+const KEEP = "analyst:keep-uploads"; // "save uploads to Your datasets" checkbox
 
 interface Turn {
   id: string;
@@ -133,9 +136,13 @@ export default function App() {
   const [providers, setProviders] = useState<ProviderInfo[]>([]);
   const [provider, setProvider] = useState<ProviderId>("anthropic");
   const [navOpen, setNavOpen] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [datasets, setDatasets] = useState<SavedDataset[]>([]);
+  const [keepUploads, setKeepUploads] = useState(() => localStorage.getItem(KEEP) === "1");
   const bottom = useRef<HTMLDivElement>(null);
 
   const refreshList = useCallback(() => api.conversations().then(setConversations).catch(() => undefined), []);
+  const refreshDatasets = useCallback(() => api.datasets().then(setDatasets).catch(() => undefined), []);
 
   const show = useCallback((c: ConversationInfo) => {
     setCurrent(c);
@@ -165,6 +172,7 @@ export default function App() {
   useEffect(() => {
     api.demos().then(setDemos).catch(() => setError("Can't reach the backend. Start it with `npm run dev` (or `make api`)."));
     api.formats().then((f) => setFormats(f.extensions)).catch(() => undefined);
+    refreshDatasets();
     api.providers().then((r) => {
       setProviders(r.providers);
       setProvider((p) => (current ? p : r.default));
@@ -182,7 +190,58 @@ export default function App() {
     load(id, () => api.conversation(id));
   };
   const openDemo = (id: string) => load(id, () => api.openDemo(id, provider));
-  const upload = (files: File[]) => load("upload", () => api.upload(files, provider));
+  const upload = (files: File[]) =>
+    load("upload", () => api.upload(files, provider, keepUploads)).then(() => {
+      if (keepUploads) refreshDatasets();
+    });
+  const openDataset = (id: string) => load(`dataset:${id}`, () => api.openDataset(id, provider));
+  const chooseKeep = (v: boolean) => {
+    setKeepUploads(v);
+    localStorage.setItem(KEEP, v ? "1" : "0");
+  };
+  const saveDataset = async () => {
+    if (!current) return;
+    try {
+      const d = await api.saveDataset(current.id);
+      setCurrent({ ...current, saved_dataset: d.id });
+      refreshDatasets();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+  const stop = useCallback(() => {
+    if (!current || !running || stopping) return;
+    setStopping(true);
+    api.stop(current.id).catch((e) => {
+      setStopping(false);
+      setError((e as Error).message);
+    });
+  }, [current, running, stopping]);
+
+  useEffect(() => {
+    if (!running) setStopping(false);
+  }, [running]);
+
+  // Esc stops a running question (unless a popup or text field wants the key)
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !running || document.querySelector('[role="dialog"]')) return;
+      stop();
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [running, stop]);
+
+  const renameDataset = (id: string, name: string) =>
+    api.renameDataset(id, name).then(refreshDatasets).catch((e) => setError((e as Error).message));
+  const deleteDataset = (id: string) =>
+    api
+      .deleteDataset(id)
+      .then(() => {
+        if (current?.saved_dataset === id) setCurrent({ ...current, saved_dataset: null });
+        return refreshDatasets();
+      })
+      .catch((e) => setError((e as Error).message));
   const newChat = () => current && load("newchat", () => api.newChat(current.id, provider));
   const home = () => {
     setCurrent(null);
@@ -319,7 +378,12 @@ export default function App() {
               </p>
             </div>
           )}
-          <button onClick={() => setNavOpen(!navOpen)} className="ml-auto rounded-lg p-2 text-ink-soft hover:bg-wash lg:hidden" aria-label="Menu">
+          {current && (
+            <div className="ml-auto">
+              <SaveDatasetButton current={current} onSave={saveDataset} />
+            </div>
+          )}
+          <button onClick={() => setNavOpen(!navOpen)} className="rounded-lg p-2 text-ink-soft hover:bg-wash lg:hidden" aria-label="Menu">
             {navOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
         </header>
@@ -332,7 +396,19 @@ export default function App() {
           )}
 
           {!current ? (
-            <Welcome demos={demos} loading={loading} formats={formats} onDemo={openDemo} onFiles={upload} />
+            <Welcome
+              demos={demos}
+              loading={loading}
+              formats={formats}
+              onDemo={openDemo}
+              onFiles={upload}
+              datasets={datasets}
+              keepUploads={keepUploads}
+              onKeepUploads={chooseKeep}
+              onDataset={openDataset}
+              onRenameDataset={renameDataset}
+              onDeleteDataset={deleteDataset}
+            />
           ) : (
             <div className="mx-auto w-full min-w-0 max-w-6xl space-y-8 px-6 pt-8 pb-4 xl:px-10">
               <ProfilePanel key={current.id} session={current} defaultOpen={!asked} />
@@ -352,6 +428,8 @@ export default function App() {
           <Composer
             onSend={ask}
             disabled={running}
+            onStop={stop}
+            stopping={stopping}
             suggestions={asked ? [] : current.questions.length ? current.questions : [
               "Analyse this dataset and give me a chart-based overview",
               "What are the main trends and outliers?",

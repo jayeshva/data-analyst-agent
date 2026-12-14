@@ -14,15 +14,17 @@ import {
   Repeat,
   ShieldCheck,
   ShoppingBag,
+  Square,
   Sprout,
   Trash2,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
-import { SIGNED_OUT, api, session, type ConversationInfo, type ConversationSummary, type Demo, type ProviderId, type ProviderInfo } from "../api";
-import { fmtCell, fmtMoney, inline } from "../format";
+import { SIGNED_OUT, api, session, type SavedDataset, type ConversationInfo, type ConversationSummary, type Demo, type ProviderId, type ProviderInfo } from "../api";
+import { ago, fmtCell, fmtMoney, inline } from "../format";
 import { DataTable } from "./DataTable";
 import { TypedHeadline } from "./Motion";
+import { SavedDatasets } from "./Datasets";
 import { THEMES, applyTheme, savedTheme, type ThemeId } from "../theme";
 
 export const DEMO_ICON: Record<string, LucideIcon> = {
@@ -115,16 +117,18 @@ function ProviderPicker({
     <div role="radiogroup" aria-label="Model provider" className="space-y-1.5">
       {providers.map((p) => {
         const active = p.id === value;
+        const off = !p.available && !active;
         return (
           <button
             key={p.id}
             role="radio"
             aria-checked={active}
-            disabled={disabled || active}
+            aria-disabled={off}
+            disabled={disabled || active || off}
             onClick={() => onChange(p.id)}
-            title={p.available ? `${p.label} · ${p.model}` : `${p.key_hint}, then restart the server`}
+            title={p.available ? `${p.label} · ${p.model}` : `Not available: ${p.key_hint}, then restart the server`}
             className={`flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition disabled:cursor-default ${
-              active ? "bg-moss-50 ring-1 ring-moss-200" : "hover:bg-wash disabled:opacity-60"
+              active ? "bg-moss-50 ring-1 ring-moss-200" : off ? "cursor-not-allowed opacity-55" : "hover:bg-wash disabled:opacity-60"
             }`}
           >
             <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full border ${active ? "border-moss-600" : "border-line-strong"}`}>
@@ -133,13 +137,16 @@ function ProviderPicker({
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5 text-sm font-medium text-ink">
                 {p.label}
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${p.available ? "bg-moss-500" : "bg-line-strong"}`}
-                  aria-label={p.available ? "API key found" : "No API key"}
-                />
+                {p.available ? (
+                  <span className="h-1.5 w-1.5 rounded-full bg-moss-500" aria-label="API key found" />
+                ) : (
+                  <span className="rounded-full bg-wash px-1.5 py-px text-[10px] font-medium tracking-wide text-ink-faint uppercase ring-1 ring-line">
+                    Not available
+                  </span>
+                )}
               </span>
-              <span className="block truncate font-mono text-[11px] text-ink-faint">
-                {p.available ? p.model : p.key_hint}
+              <span className={`block truncate text-[11px] text-ink-faint ${p.available ? "font-mono" : ""}`}>
+                {p.available ? p.model : "No API key set"}
               </span>
             </span>
           </button>
@@ -149,14 +156,6 @@ function ProviderPicker({
   );
 }
 
-function ago(iso: string): string {
-  const s = (Date.now() - new Date(iso).getTime()) / 1000;
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
-  if (s < 7 * 86400) return `${Math.floor(s / 86400)} d ago`;
-  return new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short" });
-}
 
 function ConversationItem({
   c,
@@ -395,12 +394,24 @@ export function Welcome({
   formats,
   onDemo,
   onFiles,
+  datasets,
+  keepUploads,
+  onKeepUploads,
+  onDataset,
+  onRenameDataset,
+  onDeleteDataset,
 }: {
   demos: Demo[];
   loading: string | null;
   formats?: string[];
   onDemo: (id: string) => void;
   onFiles: (f: File[]) => void;
+  datasets: SavedDataset[];
+  keepUploads: boolean;
+  onKeepUploads: (v: boolean) => void;
+  onDataset: (id: string) => void;
+  onRenameDataset: (id: string, name: string) => void;
+  onDeleteDataset: (id: string) => void;
 }) {
   const how = [
     { t: "Plans the analysis", d: "Breaks your question into checks before touching the data." },
@@ -429,6 +440,17 @@ export function Welcome({
         </p>
       </div>
 
+      <SavedDatasets
+        datasets={datasets}
+        loading={loading}
+        onOpen={onDataset}
+        onRename={onRenameDataset}
+        onDelete={onDeleteDataset}
+      />
+
+      {datasets.length > 0 && (
+        <h2 className="mt-10 -mb-7 text-[11px] font-semibold tracking-wider text-ink-faint uppercase">Demo datasets</h2>
+      )}
       <div className="mt-10 grid gap-3 sm:grid-cols-3">
         {demos.map((d, i) => {
           const Icon = DEMO_ICON[d.id] ?? Database;
@@ -453,6 +475,17 @@ export function Welcome({
 
       <div className="mt-3">
         <UploadButton onFiles={onFiles} busy={loading === "upload"} formats={formats} variant="hero" />
+        <label className="mt-2 flex w-fit cursor-pointer items-center gap-2 px-1 text-xs text-ink-soft select-none">
+          <input
+            type="checkbox"
+            checked={keepUploads}
+            onChange={(e) => onKeepUploads(e.target.checked)}
+            className="h-3.5 w-3.5 rounded accent-moss-600"
+          />
+          <span>
+            Save uploads to <span className="font-medium">Your datasets</span> to reuse them in future chats
+          </span>
+        </label>
       </div>
 
       <div className="mt-12 grid gap-6 sm:grid-cols-3">
@@ -559,11 +592,15 @@ export function ProfilePanel({ session, defaultOpen }: { session: ConversationIn
 export function Composer({
   onSend,
   disabled,
+  onStop,
+  stopping = false,
   suggestions,
   placeholder,
 }: {
   onSend: (q: string) => void;
   disabled: boolean;
+  onStop?: () => void;
+  stopping?: boolean;
   suggestions: string[];
   placeholder: string;
 }) {
@@ -609,14 +646,34 @@ export function Composer({
             }}
             className="max-h-40 min-h-[2.25rem] flex-1 resize-none bg-transparent py-1.5 text-[15px] text-ink outline-none placeholder:text-ink-faint disabled:opacity-60"
           />
-          <button
-            onClick={() => send()}
-            disabled={disabled || !value.trim()}
-            aria-label="Ask"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-moss-600 text-surface transition hover:bg-moss-700 disabled:bg-line-strong"
-          >
-            {disabled ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" strokeWidth={2.4} />}
-          </button>
+          {disabled && onStop ? (
+            <button
+              onClick={onStop}
+              disabled={stopping}
+              aria-label={stopping ? "Stopping" : "Stop"}
+              title={stopping ? "Stopping after the current step…" : "Stop (Esc)"}
+              className="flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-xl bg-ink px-3 text-xs font-medium text-surface transition hover:bg-clay-700 disabled:bg-line-strong disabled:text-ink-soft"
+            >
+              {stopping ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" /> Stopping…
+                </>
+              ) : (
+                <>
+                  <Square className="h-3 w-3 fill-current" /> Stop
+                </>
+              )}
+            </button>
+          ) : (
+            <button
+              onClick={() => send()}
+              disabled={disabled || !value.trim()}
+              aria-label="Ask"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-moss-600 text-surface transition hover:bg-moss-700 disabled:bg-line-strong"
+            >
+              {disabled ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" strokeWidth={2.4} />}
+            </button>
+          )}
         </div>
         <p className="mt-2 text-center text-[11px] text-ink-faint">
           Only query results (never the full file) are sent to the model. Check important numbers before acting on them.

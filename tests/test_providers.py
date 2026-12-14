@@ -141,3 +141,23 @@ def test_gemini_follow_up_after_report_starts_a_clean_user_turn(sales_csv):
     assert [c.role for c in sent[-3:]] == ["user", "model", "user"]
     assert all(p.function_response is not None for p in sent[-3].parts)
     assert sent[-1].parts[0].text.startswith("Supply or demand?")
+
+
+def test_vertex_uses_the_key_when_no_cloud_login_exists(monkeypatch, tmp_path):
+    from analyst.llm.gemini import client_kwargs
+
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "true")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "my-project")
+    monkeypatch.setenv("VERTEX_API_KEY", "vk-test")
+    monkeypatch.setenv("CLOUDSDK_CONFIG", str(tmp_path))  # no gcloud login here
+    monkeypatch.setenv("GOOGLE_APPLICATION_CREDENTIALS", str(tmp_path / "missing.json"))
+    monkeypatch.delenv("ANALYST_VERTEX_AUTH", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    assert client_kwargs() == {"vertexai": True, "api_key": "vk-test"}  # e.g. on Render
+
+    (tmp_path / "application_default_credentials.json").write_text("{}")
+    assert client_kwargs()["project"] == "my-project"  # a gcloud login exists: use it
+
+    (tmp_path / "application_default_credentials.json").unlink()
+    monkeypatch.delenv("VERTEX_API_KEY")
+    assert client_kwargs()["project"] == "my-project"  # no key either: ADC, with its own error

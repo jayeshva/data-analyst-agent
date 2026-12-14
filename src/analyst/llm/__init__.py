@@ -76,10 +76,15 @@ def has_credentials(pid: str) -> bool:
     cfg = PROVIDERS[pid]
     if pid == "gemini":  # AI Studio key, or Vertex AI (project + ADC, or a Vertex API key)
         return _gemini_client_kwargs() is not None
-    if any(os.getenv(k) for k in cfg.key_env):
+    if any((os.getenv(k) or "").strip() for k in cfg.key_env):  # an empty or blank value is no key
         return True
     # `ant auth login` stores a profile the Anthropic SDK reads automatically
-    return pid == "anthropic" and (Path.home() / ".config" / "anthropic").exists()
+    if pid != "anthropic":
+        return False
+    try:
+        return (Path.home() / ".config" / "anthropic").exists()
+    except (OSError, RuntimeError):  # unreadable or unknown home folder: no profile
+        return False
 
 
 def provider_info(pid: str) -> dict[str, Any]:
